@@ -11,6 +11,7 @@ import { createReleaseIssueExecution } from "../modules/wake-queue/application/u
 import * as nativeExecutor from "./native-runtime/native-session-executor.js";
 import { appendHeartbeatRunEvent } from "./heartbeat-run-events.js";
 import { recordNativeLocalProcessStop, hasNativeLocalProcessStop, PROCESS_START_REQUESTED } from "./native-local-process-stop.js";
+import { isSkippedDispositionRepairVerified } from "./pre-dispatch-execution-wait.js";
 import { remoteTerminationReceipt } from "./remote-execution-termination.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
@@ -94,6 +95,33 @@ const support = externalUrl ? { supported: true } : await getEmbeddedPostgresTes
       onBlocked: reason => blocked.push(reason) });
     return { result, blocked, reads };
   }
+  it.each(["clean", "provider_event", "provider_started", "missing_receipt", "operator_stop"] as const)(
+    "only releases verified pre-dispatch disposition repair: %s", async kind => {
+      const f = await seed();
+      await db.delete(nativeRunFinalizations).where(eq(nativeRunFinalizations.runId, f.sourceRunId));
+      const [wake] = await db.insert(agentWakeupRequests).values({ companyId: f.companyId,
+        agentId: f.agentId, runId: f.sourceRunId, source: "automation", status: "skipped",
+        error: kind === "missing_receipt" ? null : "recorded_disposition", finishedAt: new Date() }).returning();
+      const [run] = await db.update(heartbeatRuns).set({
+        runtimeMode: "legacy", issueId: f.issueId, nativeIssueId: null, status: "cancelled",
+        startedAt: new Date("2026-09-11T09:59:00Z"), processPid: null, executionStage: "settled",
+        errorCode: kind === "operator_stop" ? "operator_interrupted" : "legacy_disposition_repair_suppressed",
+        wakeupRequestId: wake.id, usageJson: { accountingProviderWorkStarted: kind === "provider_started" },
+        contextSnapshot: { issueId: f.issueId, source: "issue.deliberate_wait_disposition_repair" },
+      }).where(eq(heartbeatRuns.id, f.sourceRunId)).returning();
+      await db.update(issueRecoveryActions).set({ cause: "legacy_execution_requires_reconciliation" })
+        .where(eq(issueRecoveryActions.sourceIssueId, f.issueId));
+      if (kind === "provider_event") await db.insert(heartbeatRunEvents).values({
+        companyId: f.companyId, agentId: f.agentId, runId: f.sourceRunId, seq: 1,
+        eventType: "adapter.invoke", stream: "system", level: "info", message: "invoked",
+      });
+      expect(await isSkippedDispositionRepairVerified(db, run)).toBe(kind === "clean");
+      const blocker = await getExecutionBlocker(db, f.companyId, f.issueId);
+      if (kind === "clean") expect(blocker).toBeNull();
+      else expect(blocker).not.toBeNull();
+    },
+  );
+
   it.each([
     { shape: "refused by the cleanup quarantine before launch", errorCode: "native_session_cleanup_quarantined", launched: false,
       comment: "local_cleanup", retry: "cleanup_quarantined" },
