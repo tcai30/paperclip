@@ -4,7 +4,7 @@ import { SubscriptionCostCard, SubscriptionTokenUsage } from "../components/Subs
 import { subscriptionsApi } from "../api/subscriptions";
 import { useSearchParams } from "@/lib/router";
 import { CostEstimateLabel } from "../components/CostEstimateLabel";
-import { CostAmount } from "../components/CostAmount";
+import { CostAmount, isIncludedUsage } from "../components/CostAmount";
 import { CostByUserTable } from "../components/CostByUserTable";
 import { CostDataQualityNotice } from "../components/CostDataQualityNotice";
 import { AgentIdentity } from "@/components/AgentIdentity";
@@ -350,6 +350,7 @@ export function Costs({
     });
   }
 
+  const onlyIncludedUsage = isIncludedUsage(spendData?.byAgentModel ?? [], spendData?.summary.eventCount);
   const agentModelRows = useMemo(() => {
     const map = new Map<string | null, CostByAgentModel[]>();
     for (const row of spendData?.byAgentModel ?? []) {
@@ -666,7 +667,7 @@ export function Costs({
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             <MetricTile
               label="API spend"
-              value={subscriptions ? subscriptions.api.unpricedEventCount === subscriptions.api.eventCount && subscriptions.api.eventCount > 0 ? "—" : formatCents(Number(subscriptions.api.costCents)) : "—"}
+              value={subscriptions?.api.eventCount === 0 && Number(subscriptions.api.costCents) === 0 ? "No API usage" : subscriptions ? subscriptions.api.unpricedEventCount === subscriptions.api.eventCount && subscriptions.api.eventCount > 0 ? "—" : formatCents(Number(subscriptions.api.costCents)) : "—"}
               subtitle={subscriptions ? <div className="space-y-1">
                 <CostEstimateLabel eventCount={subscriptions.api.eventCount} estimatedEventCount={subscriptions.api.estimatedEventCount} />
                 <div><SubscriptionTokenUsage usage={subscriptions.api} /></div>
@@ -795,7 +796,11 @@ export function Costs({
                                   {row.agentStatus === "terminated" ? <StatusBadge status="terminated" /> : null}
                                 </div>
                                 <div className="text-right text-sm tabular-nums">
-                                  <CostAmount costCents={row.costCents} eventCount={row.eventCount} estimatedEventCount={row.estimatedEventCount} />
+                                  <CostAmount costCents={row.costCents} eventCount={row.eventCount} estimatedEventCount={row.estimatedEventCount}
+                                    included={isIncludedUsage(modelRows, row.eventCount)} />
+                                  {hasBreakdown && <div className="text-xs text-muted-foreground">
+                                    {Array.from(new Set(modelRows.map(entry => entry.model === "unknown" ? "Model not reported" : entry.model))).join(" · ")}
+                                  </div>}
                                   <div className="text-xs text-muted-foreground">
                                     in {formatTokens(row.inputTokens + row.cachedInputTokens)} ({formatTokens(row.cachedInputTokens)} cached) · out {formatTokens(row.outputTokens)}
                                   </div>
@@ -825,7 +830,7 @@ export function Costs({
                                           <div className="truncate font-medium text-foreground">
                                             {providerDisplayName(modelRow.provider)}
                                             <span className="mx-1 text-border">/</span>
-                                            <span className="font-mono">{modelRow.model}</span>
+                                            <span className="font-mono">{modelRow.model === "unknown" ? "Model not reported" : modelRow.model}</span>
                                           </div>
                                           <div className="truncate text-muted-foreground">
                                             {providerDisplayName(modelRow.biller)} · {billingTypeDisplayName(modelRow.billingType)}
@@ -833,10 +838,11 @@ export function Costs({
                                         </div>
                                         <div className="text-right tabular-nums">
                                           <CostAmount
+                                            included={modelRow.billingType === "subscription_included"}
                                             costCents={modelRow.costCents}
                                             eventCount={modelRow.eventCount}
                                             estimatedEventCount={modelRow.estimatedEventCount}
-                                            suffix={<span className="ml-1 font-normal text-muted-foreground">({sharePct}%)</span>}
+                                            suffix={row.costCents > 0 && <span className="ml-1 font-normal text-muted-foreground">({sharePct}%)</span>}
                                           />
                                           <div className="text-muted-foreground">
                                             {formatTokens(modelRow.inputTokens + modelRow.cachedInputTokens + modelRow.outputTokens)} tok
@@ -858,7 +864,7 @@ export function Costs({
                       {userSpendData ? "User costs could not be refreshed. Showing the last loaded data." : "User costs could not be loaded. Please try again shortly."}
                     </p>
                   )}
-                  {userSpendData && <CostByUserTable report={userSpendData} />}
+                  {userSpendData && <CostByUserTable report={userSpendData} included={onlyIncludedUsage} />}
                 </div>
 
                 <div className="space-y-4">
@@ -876,7 +882,7 @@ export function Costs({
                             className="flex items-center justify-between gap-3 border border-border px-3 py-2 text-sm"
                           >
                             <span className="truncate">{row.projectName ?? row.projectId ?? "Unattributed"}</span>
-                            <CostAmount costCents={row.costCents} eventCount={row.eventCount} estimatedEventCount={row.estimatedEventCount} />
+                            <CostAmount included={onlyIncludedUsage} costCents={row.costCents} eventCount={row.eventCount} estimatedEventCount={row.estimatedEventCount} />
                           </div>
                         ))
                       )}

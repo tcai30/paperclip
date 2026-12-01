@@ -5,7 +5,7 @@ import type { CostByProviderModel, CostWindowSpendRow, QuotaWindow, ProviderQuot
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QuotaBar } from "./QuotaBar";
-import { CostAmount } from "./CostAmount";
+import { CostAmount, isIncludedUsage } from "./CostAmount";
 import { ClaudeSubscriptionPanel } from "./ClaudeSubscriptionPanel";
 import { CodexSubscriptionPanel } from "./CodexSubscriptionPanel";
 import {
@@ -163,7 +163,7 @@ export function ProviderQuotaCard({
             </CardDescription>
           </div>
           <div className="text-xl shrink-0">
-            <CostAmount costCents={totalCostCents} eventCount={totals.eventCount}
+            <CostAmount included={isIncludedUsage(rows, totals.eventCount)} costCents={totalCostCents} eventCount={totals.eventCount}
               estimatedEventCount={totals.estimatedEventCount} unpricedEventCount={totals.unpricedEventCount} showUnavailableCount />
           </div>
         </div>
@@ -276,7 +276,7 @@ export function ProviderQuotaCard({
                 const tokenPct = totalTokens > 0 ? (rowTokens / totalTokens) * 100 : 0;
                 const costPct = totalCostCents > 0 ? (row.costCents / totalCostCents) * 100 : 0;
                 return (
-                  <div key={`${row.provider}:${row.model}`} className="space-y-1.5">
+                  <div key={`${row.provider}:${row.biller}:${row.billingType}:${row.model}`} className="space-y-1.5">
                     {/* model name and cost */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -291,7 +291,7 @@ export function ProviderQuotaCard({
                         <span className="text-muted-foreground">
                           {formatTokens(rowTokens)} tok
                         </span>
-                        <span className="font-medium">{formatCents(row.costCents)}</span>
+                        <span className="font-medium">{row.billingType === "subscription_included" && row.costCents === 0 ? "Included in subscription" : formatCents(row.costCents)}</span>
                       </div>
                     </div>
                     {/* token share bar */}

@@ -4,7 +4,7 @@ import { Identity } from "./Identity";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { formatTokens } from "../lib/utils";
 
-export function CostByUserTable({ report }: { report: CostByUserReport }) {
+export function CostByUserTable({ report, included = false }: { report: CostByUserReport; included?: boolean }) {
   return (
     <Card className="gap-3 py-4">
       <CardHeader className="gap-0 px-5">
@@ -38,7 +38,7 @@ export function CostByUserTable({ report }: { report: CostByUserReport }) {
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{formatTokens(row.outputTokens)}</td>
                   <td className="py-3 pl-4 text-right tabular-nums">
-                    <CostAmount costCents={row.costCents} eventCount={row.eventCount} estimatedEventCount={row.estimatedEventCount} unpricedEventCount={row.unpricedEventCount} />
+                    <CostAmount included={included} costCents={row.costCents} eventCount={row.eventCount} estimatedEventCount={row.estimatedEventCount} unpricedEventCount={row.unpricedEventCount} />
                     {row.unpricedEventCount > 0 && <div className="whitespace-nowrap text-xs text-muted-foreground">{row.unpricedEventCount} unpriced {row.unpricedEventCount === 1 ? "charge" : "charges"}</div>}
                   </td>
                 </tr>

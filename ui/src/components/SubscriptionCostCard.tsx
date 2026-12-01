@@ -75,7 +75,7 @@ export function SubscriptionCostCard({ companyId, report, error, onChanged }: {
     <Card className="block p-4">
       <div className="text-(length:--text-micro) uppercase tracking-(--tracking-eyebrow) text-muted-foreground">Subscriptions</div>
       <div className="mt-2 font-mono text-2xl font-semibold tabular-nums">
-        {known ? report!.monthlyTotals.map(total => <div key={total.currency}>{subscriptionMoney(total.amountCents, total.currency)}<span className="text-sm font-normal">/month</span></div>) : report && report.activeCount === 0 && report.accounts.length > 0 ? "$0.00/month" : "—"}
+        {known ? report!.monthlyTotals.map(total => <div key={total.currency}>{subscriptionMoney(total.amountCents, total.currency)}<span className="text-sm font-normal">/month</span></div>) : report && report.unknownPriceCount > 0 ? "Price unknown" : report && report.activeCount === 0 && report.accounts.length > 0 ? "$0.00/month" : "—"}
       </div>
       <div className="mt-1 space-y-1 text-xs text-muted-foreground">
         {report ? <>
