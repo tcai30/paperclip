@@ -30,7 +30,10 @@ between them. No launch/session identity or saved-session schema changes.
 `byProvider`, `byAgentModel` and biller model counts use a company-bound,
 run-linked reporting overlay from `resultJson.modelAttribution`. Existing
 response fields and shapes remain unchanged for the UI. A resolved overlay
-supplies `model`; mixed/incomplete evidence reports `unknown`. Rows without an
+supplies `model` only for receipt rows whose model is exactly `unknown`;
+mixed/incomplete evidence leaves those rows unknown. Explicit per-model rows
+(including multiple `usageByModel` rows in one run) always retain their model,
+even when run evidence is resolved to a different model. Rows without an
 overlay retain their original model. There is no guessed allocation of mixed
 model tokens or cash. The immutable `cost_events` model, receipt hash, pricing
 provenance, monetary values and token columns are untouched. Existing legacy
@@ -49,7 +52,11 @@ node --import ./server/node_modules/tsx/dist/loader.mjs \
 
 This is a dry run. Use a new report pathname and `--apply` to write attribution.
 The tool scopes by company, Codex adapter and OpenAI receipts, ignores active
-runs, rejects overlapping run windows and ambiguous session copies, and saves
+runs and explicit-model receipt rows, and skips existing resolved or mixed
+run attribution. Only absent/unknown run attribution is eligible; this is not
+a correction tool for known evidence. Coverage counts distinguish explicit
+rows, already-resolved unknown rows, and other-provider unknown rows. It
+rejects overlapping run windows and ambiguous session copies, and saves
 source paths and rollback metadata in a mode-0600 report before writes. It
 compares complete ledger row fingerprints in the transaction and refuses a
 concurrent attribution change. The report never includes credentials or prompt

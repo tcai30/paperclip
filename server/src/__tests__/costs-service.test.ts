@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -464,6 +468,64 @@ describeEmbeddedPostgres("cost and finance aggregate overflow handling", () => {
     } } }).where(eq(heartbeatRuns.id, runId));
     expect(await costs.byProvider(companyId)).toEqual([expect.objectContaining({ model: "unknown", inputTokens: 7 })]);
     expect(await db.select().from(costEvents)).toEqual(before);
+  });
+
+  it.each(["mixed", "unknown", "resolved"])("preserves usageByModel rows with %s run evidence", async (status) => {
+    const companyId = randomUUID(), agentId = randomUUID(), runId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Mixed", issuePrefix: "MIX" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Codex", role: "engineer", adapterType: "codex_local" });
+    await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId, invocationSource: "on_demand", status: "succeeded",
+      resultJson: { usageByModel: [{ model: "model-a" }, { model: "model-b" }], modelAttribution: {
+        schema: "paperclip.codex-model-attribution.v1", status, model: status === "resolved" ? "run-model" : null,
+      } } });
+    for (const [index, model] of ["model-a", "model-b", "unknown"].entries()) {
+      await costs.createEvent(companyId, { agentId, heartbeatRunId: runId, provider: "openai", biller: "chatgpt",
+        billingType: "subscription_included", costStatus: "reported", model, inputTokens: index + 1,
+        cachedInputTokens: 0, outputTokens: index + 2, costCents: 0, occurredAt: new Date(), idempotencyKey: model });
+    }
+    const before = await db.select().from(costEvents);
+    const expectedModels = ["model-a", "model-b", status === "resolved" ? "run-model" : "unknown"].sort();
+    const providers = await costs.byProvider(companyId);
+    expect(providers.map(row => row.model).sort()).toEqual(expectedModels);
+    expect(providers.find(row => row.model === "model-a")).toMatchObject({ inputTokens: 1, outputTokens: 2 });
+    expect(providers.find(row => row.model === "model-b")).toMatchObject({ inputTokens: 2, outputTokens: 3 });
+    expect((await costs.byAgentModel(companyId)).map(row => row.model).sort()).toEqual(expectedModels);
+    expect(await costs.byBiller(companyId)).toEqual([expect.objectContaining({ modelCount: 3 })]);
+    expect(await db.select().from(costEvents)).toEqual(before);
+  });
+
+  it("backfills only unknown rows and skips resolved or mixed run metadata", async () => {
+    const companyId = randomUUID(), agentId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Backfill", issuePrefix: "BACK" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Codex", role: "engineer", adapterType: "codex_local" });
+    const eligible: string[] = [];
+    for (const [model, status] of [["known", null], ["unknown", "resolved"], ["unknown", "mixed"], ["unknown", null], ["unknown", "unknown"]]) {
+      const runId = randomUUID();
+      if (model === "unknown" && (status === null || status === "unknown")) eligible.push(runId);
+      await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId, invocationSource: "on_demand", status: "succeeded",
+        startedAt: new Date("2026-01-01"), finishedAt: new Date("2026-01-02"),
+        resultJson: status ? { modelAttribution: { schema: "paperclip.codex-model-attribution.v1", status, model: status === "resolved" ? "known" : null } } : {} });
+      await costs.createEvent(companyId, { agentId, heartbeatRunId: runId, provider: "openai", model: model!,
+        inputTokens: 1, outputTokens: 1, costCents: 0, occurredAt: new Date(), idempotencyKey: runId });
+    }
+    const before = await db.select().from(costEvents);
+    const runsBefore = await db.select().from(heartbeatRuns);
+    const dir = await mkdtemp(path.join(os.tmpdir(), "backfill-scope-"));
+    const root = path.resolve(import.meta.dirname, "../../..");
+    try {
+      const args = ["--import", "./server/node_modules/tsx/dist/loader.mjs", "scripts/backfill-codex-model-attribution.ts",
+        "--company", companyId, "--sessions-root", dir, "--report", path.join(dir, "dry.json")];
+      execFileSync(process.execPath, args, { cwd: root, env: { ...process.env, DATABASE_URL: tempDb!.connectionString } });
+      const report = JSON.parse(await readFile(path.join(dir, "dry.json"), "utf8"));
+      expect(report.entries.map((entry: { runId: string }) => entry.runId).sort()).toEqual(eligible.sort());
+      expect(report.coverage).toMatchObject({ total_events: 5, explicit_model_events: 1, already_resolved_events: 1 });
+      expect(await db.select().from(heartbeatRuns)).toEqual(runsBefore);
+      args[args.length - 1] = path.join(dir, "apply.json");
+      execFileSync(process.execPath, [...args, "--apply"], { cwd: root, env: { ...process.env, DATABASE_URL: tempDb!.connectionString } });
+      const after = await db.select().from(heartbeatRuns);
+      for (const run of runsBefore.filter(run => !eligible.includes(run.id))) expect(after.find(row => row.id === run.id)).toEqual(run);
+      expect(await db.select().from(costEvents)).toEqual(before);
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
   it("persists unpriced token usage without inflating monthly spend", async () => {

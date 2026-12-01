@@ -47,6 +47,13 @@ try {
     console.log(JSON.stringify({ rolledBack: saved.entries.length }));
     process.exitCode = 0;
   } else {
+    const [coverage] = await db`select count(*)::int as total_events,
+      count(*) filter (where c.model <> 'unknown')::int as explicit_model_events,
+      count(*) filter (where c.model = 'unknown' and c.provider <> 'openai')::int as unknown_other_provider_events,
+      count(*) filter (where c.model = 'unknown' and c.provider = 'openai'
+        and r.result_json->'modelAttribution'->>'status' = 'resolved')::int as already_resolved_events
+      from cost_events c left join heartbeat_runs r on r.id=c.heartbeat_run_id and r.company_id=c.company_id
+      where c.company_id=${values.company}`;
     const runs = await db`select r.id, r.started_at, r.finished_at, r.session_id_after, r.session_id_before,
       r.result_json->'modelAttribution' as previous_attribution,
       exists(select 1 from heartbeat_runs other where other.company_id=r.company_id and other.id<>r.id
@@ -56,6 +63,8 @@ try {
       from heartbeat_runs r join cost_events c on c.heartbeat_run_id=r.id and c.company_id=r.company_id
       join agents a on a.id=r.agent_id and a.company_id=r.company_id
       where r.company_id=${values.company} and a.adapter_type='codex_local' and c.provider='openai'
+        and c.model='unknown'
+        and coalesce(r.result_json->'modelAttribution'->>'status','unknown')='unknown'
         and r.finished_at is not null and r.status not in ('running','queued')
       group by r.id order by r.started_at`;
     const entries = [];
@@ -81,7 +90,7 @@ try {
     // Save rollback and evidence before writes. Private local report contains identifiers,
     // hashes and source paths, never conversation or authentication content.
     const report = { schema: "paperclip.codex-model-backfill.v1", companyId: values.company,
-      generatedAt: new Date().toISOString(), applied: false, ledgerInvariant: null as null | { before: string; after: string }, entries };
+      generatedAt: new Date().toISOString(), applied: false, coverage, ledgerInvariant: null as null | { before: string; after: string }, entries };
     await mkdir(path.dirname(path.resolve(values.report)), { recursive: true, mode: 0o700 });
     await writeFile(values.report, JSON.stringify(report, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     if (values.apply) {
@@ -110,6 +119,6 @@ try {
       const key = `${e.attribution.status}:${e.attribution.model ?? e.attribution.reason}`;
       summary[key] = (summary[key] ?? 0) + e.eventCount;
     }
-    console.log(JSON.stringify({ applied: report.applied, runs: runs.length, events: entries.reduce((n,e) => n+e.eventCount,0), summary }, null, 2));
+    console.log(JSON.stringify({ applied: report.applied, coverage, runs: runs.length, events: entries.reduce((n,e) => n+e.eventCount,0), summary }, null, 2));
   }
 } finally { await db.end(); }
