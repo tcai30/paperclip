@@ -1,3 +1,5 @@
+import { mkdir, writeFile, rm } from "node:fs/promises";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const YOLO_WARNING = "YOLO mode is enabled. All tool calls will be automatically approved.";
@@ -119,6 +121,30 @@ function buildContext(config: Record<string, unknown> = {}) {
 describe("codex_local stderr fallback error derivation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("uses on-disk actual model instead of configured model while preserving usage", async () => {
+    const sessionId = "evidence-session";
+    const sessionFile = path.join(tempCodexHome, "sessions", `rollout-${sessionId}.jsonl`);
+    runAdapterExecutionTargetProcess.mockImplementation(async () => {
+      await mkdir(path.dirname(sessionFile), { recursive: true });
+      const timestamp = new Date().toISOString();
+      await writeFile(sessionFile, [
+        { type: "session_meta", payload: { id: sessionId } },
+        { type: "turn_context", payload: { model: "actual-model", turn_id: "turn" } },
+        { type: "token_usage_record", payload: { turn_id: "turn", usage: { input_tokens: 10, output_tokens: 2 } } },
+      ].map(event => JSON.stringify({ ...event, timestamp })).join("\n") + "\n");
+      return { exitCode: 0, signal: null, timedOut: false, stderr: "", stdout: [
+        { type: "thread.started", thread_id: sessionId },
+        { type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 3, output_tokens: 2 } },
+      ].map(value => JSON.stringify(value)).join("\n") };
+    });
+    try {
+      const result = await execute(buildContext({ model: "configured-model" }) as never);
+      expect(result.model).toBe("actual-model");
+      expect(result.usage).toEqual({ inputTokens: 7, cachedInputTokens: 3, outputTokens: 2 });
+      expect(result.resultJson?.modelAttribution).toMatchObject({ status: "resolved", model: "actual-model" });
+    } finally { await rm(sessionFile, { force: true }); }
   });
 
   it("skips the benign YOLO approvals warning and surfaces the real stderr error", async () => {

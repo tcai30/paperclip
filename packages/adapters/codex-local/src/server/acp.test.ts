@@ -780,6 +780,9 @@ describe("codex_local ACP lane", () => {
     expect(runtimes[0]?.setConfigInputs).toEqual([]);
     expect(meta[0]?.commandNotes?.join("\n")).toContain("Prepared ACPX Codex skill home");
     expect(meta[0]?.env?.CODEX_HOME).toBe(path.join(root, "codex-home"));
+    // Launch config is not runtime-selected model evidence.
+    expect(result.model).toBeNull();
+    expect(result.resultJson?.accountingModelEvidence).toEqual({ source: "acp_session_status", beforeModel: null, afterModel: null });
     expect(JSON.parse(String(meta[0]?.env?.CODEX_CONFIG))).toMatchObject({
       model: "gpt-5.5",
       model_reasoning_effort: "high",

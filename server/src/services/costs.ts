@@ -1,3 +1,4 @@
+import { attributedCostModel } from "./cost-model-attribution.js";
 import { receiptFingerprint } from "./receipt-fingerprint.js";
 import { agentAvatarUrl, resolveAgentAppearance, createCostEventSchema, createServiceCostEventSchema, normalizeCents, isUuidLike, type MoneyInput, type CostByUserReport } from "@paperclipai/shared";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
@@ -466,7 +467,7 @@ export function costService(db: Db, _budgetHooks: BudgetServiceHooks = {}) {
           provider: costEvents.provider,
           biller: costEvents.biller,
           billingType: costEvents.billingType,
-          model: costEvents.model,
+          model: attributedCostModel,
           costCents: sumAsNumber(costEvents.costCents),
           costCentsExact: sql<string>`coalesce(sum(${costEvents.costCents}), 0)::text`,
           eventCount: sql<number>`count(*)::int`,
@@ -488,7 +489,7 @@ export function costService(db: Db, _budgetHooks: BudgetServiceHooks = {}) {
         })
         .from(costEvents)
         .where(and(...conditions))
-        .groupBy(costEvents.provider, costEvents.biller, costEvents.billingType, costEvents.model)
+        .groupBy(costEvents.provider, costEvents.biller, costEvents.billingType, attributedCostModel)
         .orderBy(desc(sumAsNumber(costEvents.costCents)));
     },
 
@@ -520,7 +521,7 @@ export function costService(db: Db, _budgetHooks: BudgetServiceHooks = {}) {
           subscriptionOutputTokens:
             sql<number>`coalesce(sum(case when ${costEvents.billingType} in (${sql.join(SUBSCRIPTION_BILLING_TYPES.map((value) => sql`${value}`), sql`, `)}) then ${costEvents.outputTokens} else 0 end), 0)::double precision`,
           providerCount: sql<number>`count(distinct ${costEvents.provider})::int`,
-          modelCount: sql<number>`count(distinct ${costEvents.model})::int`,
+          modelCount: sql<number>`count(distinct ${attributedCostModel})::int`,
         })
         .from(costEvents)
         .where(and(...conditions))
@@ -600,7 +601,7 @@ export function costService(db: Db, _budgetHooks: BudgetServiceHooks = {}) {
           provider: costEvents.provider,
           biller: costEvents.biller,
           billingType: costEvents.billingType,
-          model: costEvents.model,
+          model: attributedCostModel,
           eventCount: sql<number>`count(*)::int`,
           estimatedEventCount: sql<number>`count(*) filter (where ${costEvents.costStatus} = 'estimated')::int`,
           costCents: sumAsNumber(costEvents.costCents),
@@ -619,9 +620,9 @@ export function costService(db: Db, _budgetHooks: BudgetServiceHooks = {}) {
           costEvents.provider,
           costEvents.biller,
           costEvents.billingType,
-          costEvents.model,
+          attributedCostModel,
         )
-        .orderBy(costEvents.provider, costEvents.biller, costEvents.billingType, costEvents.model);
+        .orderBy(costEvents.provider, costEvents.biller, costEvents.billingType, attributedCostModel);
       return rows.map(row => {
         const appearance = row.agentId ? resolveAgentAppearance(row.agentAppearance, row.agentId) : null;
         return { ...row, agentAppearance: appearance, avatarUrl: appearance ? agentAvatarUrl(appearance, 512) : undefined };

@@ -12,6 +12,11 @@ describe("ACP accounting model", () => {
     expect(acpxAccountingModel("gpt-6.1-sol", null, null)).toBe("gpt-6.1-sol");
     expect(acpxAccountingModel("", { models: { availableModelIds: ["gpt-6.1-sol"] } }, null)).toBeNull();
   });
+  it("requires provider evidence when the adapter opts in", () => {
+    expect(acpxAccountingModel("configured", null, null, false)).toBeNull();
+    expect(acpxAccountingModel("configured", null, selected("actual"), false)).toBe("actual");
+    expect(acpxAccountingModel("configured", selected("old"), selected("new"), false)).toBeNull();
+  });
   it("does not price a turn that changed models as one model", () => {
     expect(acpxAccountingModel("gpt-6.1-sol", selected("gpt-6.1-sol"), selected("gpt-6-astra"))).toBeNull();
   });

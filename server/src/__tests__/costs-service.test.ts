@@ -439,6 +439,33 @@ describeEmbeddedPostgres("cost and finance aggregate overflow handling", () => {
     await tempDb?.cleanup();
   });
 
+  it("overlays session model evidence without changing receipt bytes or totals", async () => {
+    const companyId = randomUUID(), agentId = randomUUID(), runId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Evidence", issuePrefix: "EVID" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Codex", role: "engineer", adapterType: "codex_local" });
+    await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId, invocationSource: "on_demand", status: "succeeded" });
+    await costs.createEvent(companyId, {
+      agentId, heartbeatRunId: runId, provider: "openai", biller: "chatgpt", billingType: "subscription_included",
+      costStatus: "reported", model: "unknown", inputTokens: 7, cachedInputTokens: 3, outputTokens: 2,
+      costCents: 0, occurredAt: new Date(), idempotencyKey: "attribution-test",
+    });
+    const before = await db.select().from(costEvents);
+    await db.update(heartbeatRuns).set({ resultJson: { modelAttribution: {
+      schema: "paperclip.codex-model-attribution.v1", status: "resolved", model: "actual-model",
+    } } }).where(eq(heartbeatRuns.id, runId));
+    expect(await costs.byProvider(companyId)).toEqual([expect.objectContaining({
+      model: "actual-model", eventCount: 1, inputTokens: 7, cachedInputTokens: 3, outputTokens: 2, costCents: 0,
+    })]);
+    expect(await costs.byAgentModel(companyId)).toEqual([expect.objectContaining({ model: "actual-model" })]);
+    expect(await costs.byBiller(companyId)).toEqual([expect.objectContaining({ modelCount: 1 })]);
+    expect(await db.select().from(costEvents)).toEqual(before);
+    await db.update(heartbeatRuns).set({ resultJson: { modelAttribution: {
+      schema: "paperclip.codex-model-attribution.v1", status: "mixed", model: null,
+    } } }).where(eq(heartbeatRuns.id, runId));
+    expect(await costs.byProvider(companyId)).toEqual([expect.objectContaining({ model: "unknown", inputTokens: 7 })]);
+    expect(await db.select().from(costEvents)).toEqual(before);
+  });
+
   it("persists unpriced token usage without inflating monthly spend", async () => {
     const companyId = randomUUID();
     const agentId = randomUUID();

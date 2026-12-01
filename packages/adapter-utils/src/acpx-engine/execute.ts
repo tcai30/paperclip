@@ -386,6 +386,8 @@ export type AcpxTerminalFailureClassification = Pick<
 >;
 
 export interface AcpxEngineExecutorOptions {
+  /** Do not treat launch configuration as provider model evidence. */
+  requireModelEvidence?: boolean;
   createRuntime?: AcpxRuntimeFactory;
   now?: () => number;
   /** Inspect terminal provider text in memory; return only recovery labels and a timestamp. */
@@ -4999,7 +5001,8 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
       // scoped hoisted local, so the settlement `endSession` step can cancel it.
       let runPrompt = "";
       let preTurnStatus: AcpRuntimeStatus | null = null;
-      let accountingModel: string | null = prepared.requestedModel || null;
+      let accountingModel: string | null = deps.requireModelEvidence ? null : prepared.requestedModel || null;
+      let accountingModelEvidence: Record<string, unknown> | undefined;
       // Phase-timing markers for the prepare_turn and turn phases. The prepare
       // phase covers the prompt build and the pre-turn usage snapshot; the turn
       // phase covers the started turn and the event relay.
@@ -5071,7 +5074,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         // Snapshot pre-turn usage so cumulative agent-reported cost can be
         // attributed to this run alone.
         preTurnStatus = await readRuntimeStatus(runtime, sessionHandle);
-        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, null);
+        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, null, !deps.requireModelEvidence);
+        if (deps.requireModelEvidence) accountingModelEvidence = {
+          source: "acp_session_status", beforeModel: preTurnStatus?.models?.currentModelId ?? null, afterModel: null,
+        };
         // The prepare phase (prompt build + usage snapshot) finished; the turn
         // phase starts next.
         await emitPhase("prepare_turn", preparePhaseStart, "ok");
@@ -5361,7 +5367,10 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
         const turnSucceeded = terminal.status === "completed" && !timedOut && !channelLost;
         // Read usage before the settlement can discard runtime state.
         const postTurnStatus = await readRuntimeStatus(runtime, sessionHandle);
-        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, postTurnStatus);
+        accountingModel = acpxAccountingModel(prepared.requestedModel, preTurnStatus, postTurnStatus, !deps.requireModelEvidence);
+        if (deps.requireModelEvidence) accountingModelEvidence = {
+          ...accountingModelEvidence, afterModel: postTurnStatus?.models?.currentModelId ?? null,
+        };
         const turnUsage = summarizeAcpxTurnUsage({
           preStatus: preTurnStatus,
           postStatus: postTurnStatus,
@@ -5467,6 +5476,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           costUsd: turnUsage.costUsd,
           usageComplete,
           resultJson: {
+            ...(accountingModelEvidence ? { accountingModelEvidence } : {}),
             status: channelLost || toolStalled ? "failed" : terminal.status,
             ...activityDiagnostics,
             ...(toolStalled && stalledTool
@@ -5624,7 +5634,7 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
           ...referencedProjectStagingFailuresField,
           model: accountingModel,
           clearSession: clearSession || timedOut,
-          resultJson: { phase, ...activityDiagnostics },
+          resultJson: { phase, ...activityDiagnostics, ...(accountingModelEvidence ? { accountingModelEvidence } : {}) },
           summary: message,
         };
         // Return a typed failed completion so the coordinator settles for a cause

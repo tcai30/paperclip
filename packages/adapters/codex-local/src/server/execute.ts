@@ -1,3 +1,4 @@
+import { readCodexModelAttribution, type CodexModelAttribution } from "./model-attribution.js";
 import { asStringArray } from "@paperclipai/adapter-utils/server-utils";
 import { applyObservabilityEnvironment } from "@paperclipai/adapter-utils/agent-observability";
 import { prepareCodexObservabilityProfile, selectedCodexProfile, replaceCodexProfileArgs, disableCodexObservabilityArgs } from "@paperclipai/adapter-utils/codex-observability-profile";
@@ -1385,10 +1386,11 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         }
       };
 
+      const attemptStartedAt = new Date().toISOString();
       const consumeAccounting = createCodexJsonlParser();
       const accountingLog = createUsageCheckpointLog(onLog, ctx.onUsage, stdout => {
         const parsed = consumeAccounting(stdout);
-        return { usage: parsed.usageReported ? parsed.usage : undefined, costStatus: parsed.usageComplete ? undefined : "unpriced", usageBasis: "per_run", provider: "openai", biller, billingType, model, pricingContext, costUsd: null, complete: parsed.usageComplete };
+        return { usage: parsed.usageReported ? parsed.usage : undefined, costStatus: parsed.usageComplete ? undefined : "unpriced", usageBasis: "per_run", provider: "openai", biller, billingType, model: "unknown", pricingContext, costUsd: null, complete: parsed.usageComplete };
       });
       try {
         const proc = await runAdapterExecutionTargetProcess(runId, runtimeExecutionTarget, command, args, {
@@ -1416,13 +1418,20 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         });
         await accountingLog.flush();
         const cleanedStderr = stripCodexRolloutNoise(proc.stderr);
+        const parsed = parseCodexJsonl(proc.stdout);
+        const evidenceSessionId = parsed.sessionId ?? sessionId;
+        const modelAttribution = !executionTargetIsRemote && evidenceSessionId
+          ? await readCodexModelAttribution(effectiveCodexHome, {
+              sessionId: evidenceSessionId, from: attemptStartedAt, to: new Date().toISOString(),
+            }) : undefined;
         return {
           proc: {
             ...proc,
             stderr: cleanedStderr,
           },
           rawStderr: proc.stderr,
-          parsed: parseCodexJsonl(proc.stdout),
+          parsed,
+          modelAttribution,
           pricingContext,
           monitor: monitorFired
             ? {
@@ -1451,6 +1460,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       attempt: {
         proc: { exitCode: number | null; signal: string | null; timedOut: boolean; stdout: string; stderr: string; errorCode?: string | null };
         rawStderr: string;
+        modelAttribution?: CodexModelAttribution;
         parsed: ReturnType<typeof parseCodexJsonl>;
         pricingContext?: AdapterExecutionResult["pricingContext"];
         monitor?:
@@ -1478,11 +1488,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           sessionDisplayId: null,
           provider: "openai",
           biller,
-          model,
+          model: attempt.modelAttribution?.model ?? "unknown",
           billingType,
           costUsd: null,
           pricingContext: attempt.pricingContext,
           resultJson: {
+            modelAttribution: attempt.modelAttribution,
             stdout: attempt.proc.stdout,
             stderr: attempt.proc.stderr,
             outputInactivityMonitor: {
@@ -1507,10 +1518,11 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           usageBasis: "per_run",
           provider: "openai",
           biller,
-          model,
+          model: attempt.modelAttribution?.model ?? "unknown",
           billingType,
           costUsd: null,
           pricingContext: attempt.pricingContext,
+          resultJson: { modelAttribution: attempt.modelAttribution },
           errorMessage: `Timed out after ${timeoutSec}s`,
           clearSession: clearSessionOnMissingSession,
         };
@@ -1620,11 +1632,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         sessionDisplayId: resolvedSessionId,
         provider: "openai",
         biller,
-        model,
+        model: attempt.modelAttribution?.model ?? "unknown",
         billingType,
         costUsd: null,
         pricingContext: attempt.pricingContext,
         resultJson: {
+          modelAttribution: attempt.modelAttribution,
           stdout: attempt.proc.stdout,
           stderr: attempt.proc.stderr,
           ...(errorFamily ? { errorFamily } : {}),

@@ -304,6 +304,7 @@ export function classifyCodexTerminalSessionFailure(
 
 function withCodexAcpDefaults(options: CodexAcpExecutorOptions): AcpxEngineExecutorOptions {
   return {
+    requireModelEvidence: true,
     resolveBillingIdentity: resolveCodexAcpBillingIdentity,
     prepareRemoteManagedHome: prepareCodexRemoteManagedHome,
     classifyTerminalSessionFailure: classifyCodexTerminalSessionFailure,
